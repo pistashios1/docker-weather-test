@@ -34,6 +34,19 @@ test.describe("IP lookup fails, geolocation denied", () => {
   });
 });
 
+test("IP lookup fails and the permission prompt is ignored: falls back to New York", async ({ page }) => {
+  await page.clock.install();
+  await mockApi(page);
+  // A prompt left unanswered never calls back; the page gives up after 8 seconds.
+  await page.addInitScript(() => {
+    navigator.geolocation.getCurrentPosition = () => {};
+  });
+  await page.goto("/");
+  await expect(page.locator("#panel")).toHaveAttribute("data-state", "locating");
+  await page.clock.runFor(8000);
+  await expect(page.locator("#location-name")).toHaveText("New York");
+});
+
 test("no geolocation API at all: still falls back to New York", async ({ page }) => {
   await mockApi(page);
   await page.addInitScript(() => {

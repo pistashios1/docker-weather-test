@@ -1,3 +1,4 @@
+// @ts-check
 // Edge fade for a horizontally scrolling strip: a side fades out only while
 // there is more content to scroll to on that side. The fade itself is CSS (a
 // mask on the strip); this module only reports which sides need it, as
@@ -11,6 +12,7 @@ const TOLERANCE_PX = 1;
 // `scrollbar-gutter: stable` the reserved gutter is outside clientWidth, yet the
 // strip can scroll only to scrollWidth - offsetWidth. Using clientWidth left the
 // end fade stuck on by the width of the gutter (15px on desktop browsers).
+/** @param {{ scrollLeft: number, width: number, scrollWidth: number }} metrics */
 export const fadeState = ({ scrollLeft, width, scrollWidth }) => {
   const offset = Math.abs(scrollLeft);
   return {
@@ -19,6 +21,7 @@ export const fadeState = ({ scrollLeft, width, scrollWidth }) => {
   };
 };
 
+/** @param {HTMLElement} element */
 export const watchScrollFade = (element) => {
   let frame = 0;
 

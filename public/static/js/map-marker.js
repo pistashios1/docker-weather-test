@@ -1,3 +1,4 @@
+// @ts-check
 // Projects weather coordinates onto the generated equirectangular map tile.
 // The SVG viewBox is 360 x 142 units: 360 degrees of longitude from -180 to
 // 180, and the cropped latitude range from 84N to 58S.
@@ -19,6 +20,10 @@ const MAP_PROJECTION = Object.freeze({
 // pixels of width. Extra copies sit off-screen and cost nothing.
 export const MARKER_COPIES = 8;
 
+/**
+ * @param {number} latitude @param {number} longitude
+ * @returns {{ x: number, y: number } | null}
+ */
 export const projectCoordinates = (latitude, longitude) => {
   if (
     !Number.isFinite(latitude) ||
@@ -41,6 +46,7 @@ export const projectCoordinates = (latitude, longitude) => {
   };
 };
 
+/** @param {{ track: HTMLElement, copies?: number }} options */
 export const createMapMarker = ({ track, copies = MARKER_COPIES }) => {
   const markers = Array.from({ length: copies }, (_, index) => {
     const marker = document.createElement("div");
@@ -59,6 +65,7 @@ export const createMapMarker = ({ track, copies = MARKER_COPIES }) => {
     track.style.removeProperty("--marker-y");
   };
 
+  /** @param {number} latitude @param {number} longitude */
   const setCoordinates = (latitude, longitude) => {
     const point = projectCoordinates(latitude, longitude);
     if (!point) {

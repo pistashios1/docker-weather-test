@@ -27,6 +27,11 @@ jobs:
         run: ruff check .
       - name: Frontend unit tests
         run: node --test "tests/js/*.test.mjs"
+      - name: Type-check frontend
+        run: |
+          cd tests/typecheck
+          npm ci
+          npx tsc -p .
 
   e2e:
     runs-on: ubuntu-latest
