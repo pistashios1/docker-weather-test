@@ -1,4 +1,6 @@
+// @ts-check
 const assetVersion = new URL(import.meta.url).searchParams.get("v") || "";
+/** @param {string} path */
 const versionedImport = (path) =>
   import(`${path}?v=${encodeURIComponent(assetVersion)}`);
 
@@ -9,16 +11,33 @@ const [
   { readStorage, writeStorage },
   { createMapMarker },
   { watchScrollFade },
-] = await Promise.all([
+] = /** @type {[
+  typeof import("./format.js"),
+  typeof import("./render.js"),
+  typeof import("./search-box.js"),
+  typeof import("./storage.js"),
+  typeof import("./map-marker.js"),
+  typeof import("./scroll-fade.js"),
+]} */ (await Promise.all([
   versionedImport("./format.js"),
   versionedImport("./render.js"),
   versionedImport("./search-box.js"),
   versionedImport("./storage.js"),
   versionedImport("./map-marker.js"),
   versionedImport("./scroll-fade.js"),
-]);
+]));
 
-const $ = (selector) => document.querySelector(selector);
+/** @typedef {import("./render.js").WeatherPayload} WeatherPayload */
+/** @typedef {import("./search-box.js").SearchPlace} SearchPlace */
+/** @typedef {{ latitude: number, longitude: number, name: string }} Place */
+
+// Every element looked up here is in the template, so a missing one is a bug.
+/** @param {string} selector @returns {HTMLElement} */
+const $ = (selector) => {
+  const element = document.querySelector(selector);
+  if (!element) throw new Error(`Missing element ${selector}`);
+  return /** @type {HTMLElement} */ (element);
+};
 
 const REQUEST_TIMEOUT_MS = 10000;
 const IP_LOOKUP_TIMEOUT_MS = 6000;
@@ -32,13 +51,14 @@ const USER_LOCATION_KEY = "user-location";
 // The last place the visitor picked (search or "Use my location"), shown on return visits.
 const LAST_LOCATION_KEY = "last-location";
 const LAST_LOCATION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/** @type {Place} */
 const DEFAULT_LOCATION = { latitude: 40.7128, longitude: -74.006, name: "New York" };
 
 const form = $("#weather-form");
-const searchInput = $("#location-search");
-const locationButton = $("#location-button");
-const searchButton = $("#search-button");
-const retryButton = $("#retry-button");
+const searchInput = /** @type {HTMLInputElement} */ ($("#location-search"));
+const locationButton = /** @type {HTMLButtonElement} */ ($("#location-button"));
+const searchButton = /** @type {HTMLButtonElement} */ ($("#search-button"));
+const retryButton = /** @type {HTMLButtonElement} */ ($("#retry-button"));
 const unitRadios = document.querySelectorAll('input[name="units"]');
 const panel = $("#panel");
 const status = $("#status");
@@ -66,18 +86,24 @@ forecast.addEventListener(
   { passive: false }
 );
 
+/** @type {WeatherPayload | null} */
 let lastData = null; // Latest /weather payload (imperial units)
 let lastDataLoadedAt = 0; // Date.now() when lastData arrived
+/** @type {Place | null} */
 let selectedLocation = null;
+/** @type {Place | null} */
 let shownLocation = null; // The place lastData belongs to (selectedLocation can be newer)
+/** @type {AbortController | null} */
 let activeRequest = null; // AbortController of the in-flight weather request
 let busy = false;
 let locationAttempt = 0; // Bumped whenever a newer location choice supersedes a pending one
+/** @type {number | null} */
 let localTimeTimer = null;
 
 /* ---------- Units ---------- */
 
-const currentUnits = () => document.querySelector('input[name="units"]:checked').value;
+const currentUnits = () =>
+  /** @type {HTMLInputElement} */ (document.querySelector('input[name="units"]:checked')).value;
 
 const isMetric = () => currentUnits() === "metric";
 
@@ -86,6 +112,7 @@ const isMetric = () => currentUnits() === "metric";
 const RECENT_PLACES_KEY = "recent-places";
 const RECENT_PLACES_LIMIT = 5;
 
+/** @returns {SearchPlace[]} */
 const readRecentPlaces = () => {
   try {
     const value = JSON.parse(readStorage(RECENT_PLACES_KEY) || "[]");
@@ -104,6 +131,7 @@ const readRecentPlaces = () => {
   }
 };
 
+/** @param {SearchPlace} place */
 const rememberRecentPlace = ({ name, context = "", latitude, longitude }) => {
   const places = [
     { name, context, latitude, longitude },
@@ -116,15 +144,18 @@ const recentNames = () => readRecentPlaces().map((place) => place.name);
 
 /* ---------- UI state ---------- */
 
+/** @param {string} state */
 const setState = (state) => {
   panel.dataset.state = state;
   panel.setAttribute("aria-busy", String(state === "loading"));
 };
 
+/** @param {string} text */
 const announce = (text) => {
   status.textContent = text;
 };
 
+/** @param {boolean} value */
 const setBusy = (value) => {
   busy = value;
   locationButton.disabled = value;
@@ -133,11 +164,13 @@ const setBusy = (value) => {
 };
 
 // Server messages are short lowercase phrases ("weather service unavailable").
+/** @param {unknown} text */
 const toSentence = (text) => {
   const trimmed = String(text).trim();
   return trimmed ? `${trimmed[0].toUpperCase()}${trimmed.slice(1).replace(/[.!?]?$/, ".")}` : "";
 };
 
+/** @param {string} text */
 const showError = (text) => {
   // The error block has role="alert", so it is announced when it appears.
   stopLocalTimeClock();
@@ -158,7 +191,7 @@ const revealResult = () => {
 /* ---------- Rendering (render.js) ---------- */
 
 const render = () => {
-  if (!lastData) return;
+  if (!lastData || !shownLocation) return; // Both are set together.
   renderWeather(lastData, shownLocation.name, isMetric());
   updateLocalTime();
 };
@@ -187,6 +220,8 @@ const startLocalTimeClock = () => {
 
 /* ---------- Network ---------- */
 
+// Resolves to the parsed JSON body (`any`); each caller types what it reads.
+/** @param {string} url @param {AbortSignal} signal */
 const fetchJson = async (url, signal) => {
   const response = await fetch(url, { signal });
   const contentType = response.headers.get("content-type") || "";
@@ -227,9 +262,10 @@ const loadWeather = async () => {
 
   try {
     const query = new URLSearchParams({
-      latitude: selectedLocation.latitude,
-      longitude: selectedLocation.longitude,
+      latitude: String(selectedLocation.latitude),
+      longitude: String(selectedLocation.longitude),
     });
+    /** @type {WeatherPayload} */
     const data = await fetchJson(`/weather?${query}`, controller.signal);
 
     lastData = data;
@@ -245,7 +281,8 @@ const loadWeather = async () => {
         `${$("#temperature-unit").textContent}, ${$("#condition").textContent.replace(/^\S+\s/, "")}, ` +
         `wind ${$("#wind").textContent} ${$("#wind-unit").textContent}.`
     );
-  } catch (error) {
+  } catch (caught) {
+    const error = /** @type {Error} */ (caught);
     if (error.name === "AbortError") {
       if (activeRequest !== controller) return; // superseded by a newer request
       showError("The request timed out. Check your connection and try again.");
@@ -263,6 +300,7 @@ const loadWeather = async () => {
 
 /* ---------- Location ---------- */
 
+/** @param {Place} location */
 const applyLocation = (location) => {
   locationAttempt += 1;
   selectedLocation = location;
@@ -273,13 +311,15 @@ const applyLocation = (location) => {
 
 const toast = $("#toast");
 const toastText = $("#toast-text");
-let toastTimer = null;
+/** @type {number | undefined} */
+let toastTimer;
 
 const hideToast = () => {
   clearTimeout(toastTimer);
   toast.hidden = true;
 };
 
+/** @param {string} text */
 const showToast = (text) => {
   clearTimeout(toastTimer);
   toastText.textContent = text;
@@ -300,6 +340,7 @@ const MESSAGE_UNAVAILABLE = "Your location could not be found.";
 //   3. If permission is denied (or the position can't be found), show New York.
 // "Use my location" goes straight to the browser's permission prompt.
 // The IP estimate from this visit, so a refused "Use my location" can fall back to it.
+/** @type {Place | null} */
 let approximateLocation = null;
 let approximateLookupFailed = false;
 
@@ -308,6 +349,7 @@ const fetchApproximateLocation = async () => {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), IP_LOOKUP_TIMEOUT_MS);
   try {
+    /** @type {{ latitude: number, longitude: number, name: string, source: string }} */
     const data = await fetchJson("/location", controller.signal);
     if (Number.isFinite(data.latitude) && Number.isFinite(data.longitude)) {
       const name = typeof data.name === "string" ? data.name.trim() : "";
@@ -337,12 +379,13 @@ const showCurrentWeather = () => {
   setBusy(false);
   setState("ready");
   startLocalTimeClock();
-  announce(`Showing weather for ${shownLocation.name}.`);
+  announce(`Showing weather for ${shownLocation?.name}.`);
 };
 
 // The precise lookup failed or was refused. Say why, then keep the place already
 // on screen (usually the IP estimate); with nothing on screen use the IP
 // estimate, and only when that is unavailable too, New York.
+/** @param {string} message @param {number} attempt */
 const useFallbackLocation = async (message, attempt) => {
   showToast(message);
   if (shownLocation && lastData) {
@@ -356,6 +399,7 @@ const useFallbackLocation = async (message, attempt) => {
   applyLocation(location || DEFAULT_LOCATION);
 };
 
+/** @param {string} key @param {number} maxAgeMs @returns {Place | null} */
 const readSavedLocation = (key, maxAgeMs) => {
   try {
     const value = JSON.parse(readStorage(key) || "null");
@@ -373,6 +417,7 @@ const readSavedLocation = (key, maxAgeMs) => {
   }
 };
 
+/** @param {string} key @param {Place} location */
 const saveLocation = (key, location) => {
   const { latitude, longitude, name } = location;
   writeStorage(key, JSON.stringify({ latitude, longitude, name, savedAt: Date.now() }));
@@ -386,8 +431,13 @@ const readUserLocation = () => {
     : null;
 };
 
+/** @param {Place} location */
 const rememberUserLocation = (location) => saveLocation(USER_LOCATION_KEY, location);
 
+/**
+ * @param {{ latitude: number, longitude: number } | null} left
+ * @param {{ latitude: number, longitude: number } | null} right
+ */
 const sameLocation = (left, right) =>
   left &&
   right &&
@@ -409,12 +459,14 @@ const useCachedUserLocation = () => {
   return true;
 };
 
+/** @param {GeolocationPosition} position @param {number} attempt */
 const resolveBrowserLocation = async ({ coords }, attempt) => {
   const cached = readUserLocation();
-  let name = sameLocation(cached, coords) ? cached.name : "";
+  let name = cached && sameLocation(cached, coords) ? cached.name : "";
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), IP_LOOKUP_TIMEOUT_MS);
   try {
+    /** @type {{ name: string }} */
     const data = await fetchJson(
       `/reverse-location?latitude=${coords.latitude}&longitude=${coords.longitude}`,
       controller.signal
@@ -449,22 +501,28 @@ const requestPreciseLocation = () => {
   announce("Requesting your location…");
 
   let settled = false;
-  const settle = (handler) => (...args) => {
+  /** @template T @param {(value: T) => void} handler @returns {(value: T) => void} */
+  const settle = (handler) => (value) => {
     if (settled) return;
     settled = true;
     clearTimeout(promptTimer);
     if (attempt !== locationAttempt) return;
-    handler(...args, attempt);
+    handler(value);
   };
-  const fail = (error, failedAttempt) =>
-    useFallbackLocation(error && error.code === 1 ? MESSAGE_DENIED : MESSAGE_UNAVAILABLE, failedAttempt);
-  const promptTimer = setTimeout(settle(fail), LOCATION_PROMPT_TIMEOUT_MS);
+  /** @param {GeolocationPositionError | null} error Null when the prompt timed out. */
+  const fail = (error) =>
+    useFallbackLocation(error && error.code === 1 ? MESSAGE_DENIED : MESSAGE_UNAVAILABLE, attempt);
+  const promptTimer = setTimeout(() => settle(fail)(null), LOCATION_PROMPT_TIMEOUT_MS);
 
-  navigator.geolocation.getCurrentPosition(settle(resolveBrowserLocation), settle(fail), {
-    enableHighAccuracy: false,
-    timeout: LOCATION_PROMPT_TIMEOUT_MS,
-    maximumAge: 300000,
-  });
+  navigator.geolocation.getCurrentPosition(
+    settle((position) => resolveBrowserLocation(position, attempt)),
+    settle(fail),
+    {
+      enableHighAccuracy: false,
+      timeout: LOCATION_PROMPT_TIMEOUT_MS,
+      maximumAge: 300000,
+    }
+  );
 };
 
 const useMyLocation = () => {
@@ -477,6 +535,7 @@ const useMyLocation = () => {
 /* ---------- Search ---------- */
 
 // "5,837 km" or "3,627 mi", following the unit toggle.
+/** @param {number | undefined} kilometres */
 const describeDistance = (kilometres) => {
   if (!isNumber(kilometres)) return "";
   const value = isMetric() ? kilometres : kilometres / 1.609344;
@@ -497,10 +556,11 @@ const searchBox = createSearchBox({
     const origin = selectedLocation || DEFAULT_LOCATION;
     const params = new URLSearchParams({
       q: query,
-      latitude: origin.latitude,
-      longitude: origin.longitude,
+      latitude: String(origin.latitude),
+      longitude: String(origin.longitude),
       affinity: recentNames().join(","),
     });
+    /** @type {{ results: SearchPlace[] }} */
     const data = await fetchJson(`/search?${params}`, signal);
     return data.results || [];
   },
@@ -561,6 +621,7 @@ unitRadios.forEach((radio) => {
 const mapBackground = $("#map-bg");
 const mapToggle = $("#map-toggle");
 
+/** @param {boolean} on */
 const setMapAnimation = (on) => {
   mapBackground.dataset.animate = String(on);
   mapToggle.setAttribute("aria-checked", String(on));
@@ -576,7 +637,7 @@ mapToggle.addEventListener("click", () => {
 
 const storedUnits = readStorage(UNIT_STORAGE_KEY);
 if (storedUnits === "metric" || storedUnits === "imperial") {
-  document.querySelector(`input[name="units"][value="${storedUnits}"]`).checked = true;
+  /** @type {HTMLInputElement} */ (document.querySelector(`input[name="units"][value="${storedUnits}"]`)).checked = true;
 }
 setMapAnimation(readStorage(MAP_STORAGE_KEY) !== "off");
 
