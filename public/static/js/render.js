@@ -1,3 +1,4 @@
+// @ts-check
 // Rendering: writes one /weather payload into the page. No state and no network;
 // dashboard.js decides what to show and when.
 const assetVersion = new URL(import.meta.url).searchParams.get("v") || "";
@@ -18,19 +19,73 @@ const {
   numberFormat,
   toneForFahrenheit,
   uvCategory,
-} = await import(`./format.js?v=${encodeURIComponent(assetVersion)}`);
+} = /** @type {typeof import("./format.js")} */ (
+  await import(`./format.js?v=${encodeURIComponent(assetVersion)}`)
+);
 
-const $ = (selector) => document.querySelector(selector);
+// The /weather payload, as served by app/api_contracts.py (validate_weather_response).
+// Keep these in step with CURRENT_FIELDS, OPTIONAL_CURRENT_FIELDS and DAILY_FIELDS there.
+/**
+ * @typedef {object} CurrentWeather
+ * @property {number} time Unix seconds.
+ * @property {number} temperature_2m
+ * @property {number} wind_speed_10m
+ * @property {number} weather_code
+ * @property {number} rain
+ * @property {number} relative_humidity_2m
+ * @property {number | null} [apparent_temperature]
+ * @property {number | null} [wind_direction_10m]
+ * @property {number | null} [precipitation]
+ * @property {number | null} [snowfall]
+ * @property {number | null} [dew_point_2m]
+ * @property {number | null} [pressure_msl]
+ * @property {number | null} [visibility]
+ * @property {number | null} [is_day]
+ * @property {number | null} [uv_index]
+ */
+/**
+ * @typedef {object} HourlyForecast Up to 48 points.
+ * @property {number[]} time
+ * @property {(number | null)[]} temperature_2m
+ * @property {(number | null)[]} weather_code
+ */
+/**
+ * @typedef {"weather_code" | "temperature_2m_mean" | "temperature_2m_max" | "temperature_2m_min"
+ *   | "sunrise" | "sunset" | "uv_index_max" | "precipitation_sum"
+ *   | "precipitation_probability_max" | "snowfall_sum" | "wind_speed_10m_max"} DailyField
+ */
+/** @typedef {{ time: number[] } & { [field in DailyField]?: (number | null)[] }} DailyForecast Up to 7 points. */
+/**
+ * @typedef {object} WeatherPayload
+ * @property {number} latitude
+ * @property {number} longitude
+ * @property {string} timezone "UTC" when the provider sends none.
+ * @property {CurrentWeather} current
+ * @property {HourlyForecast} hourly
+ * @property {DailyForecast | null} daily
+ * @property {string} source
+ */
+
+// Every element render.js writes to is in the template, so a missing one is a bug.
+/** @param {string} selector @returns {HTMLElement} */
+const $ = (selector) => {
+  const element = document.querySelector(selector);
+  if (!element) throw new Error(`Missing element ${selector}`);
+  return /** @type {HTMLElement} */ (element);
+};
 const FORECAST_HOURS = 12;
 const WEEK_DAYS = 7;
 // Conditions that get a precipitation chance beside their icon.
 const WET_CONDITIONS = new Set(["rain", "snow", "storm"]);
 
 // Optional values can be missing or null upstream; show "--" for just that one.
+/** @param {unknown} value @returns {value is number} */
 export const isNumber = (value) => typeof value === "number" && Number.isFinite(value);
+/** @param {unknown} value @param {number} digits */
 const formatOr = (value, digits, suffix = "") =>
   isNumber(value) ? `${numberFormat(digits).format(value)}${suffix}` : "--";
 
+/** @param {WeatherPayload} data @param {boolean} metric */
 const renderForecast = (data, metric) => {
   const forecast = $("#forecast");
   const hourly = data.hourly;
@@ -59,17 +114,19 @@ const renderForecast = (data, metric) => {
     })),
   ];
   forecast.replaceChildren(
-    ...forecastItems.map(({ time, temperature: fahrenheit, weatherCode }, index) => {
+    ...forecastItems.map(({ time, temperature: fahrenheit, weatherCode }) => {
       // Hourly values can be null (a gap in the model); Number(null) would read as "Clear".
       const condition = conditionForCode(isNumber(weatherCode) ? weatherCode : undefined);
-      const temperature = metric ? fahrenheitToCelsius(fahrenheit) : fahrenheit;
 
       const card = document.createElement("div");
       card.className = "forecast-card";
       const parts = [
-        ["forecast-time", index === 0 ? time : formatHour(time, data.timezone)],
+        // Only the first item's time is a string ("Now").
+        ["forecast-time", typeof time === "string" ? time : formatHour(time, data.timezone)],
         ["forecast-symbol", condition.icon],
-        ["forecast-temperature", isNumber(fahrenheit) ? `${numberFormat(0).format(temperature)}°` : "--"],
+        ["forecast-temperature", isNumber(fahrenheit)
+          ? `${numberFormat(0).format(metric ? fahrenheitToCelsius(fahrenheit) : fahrenheit)}°`
+          : "--"],
         ["forecast-condition", condition.label],
       ];
       parts.forEach(([className, text]) => {
@@ -84,13 +141,16 @@ const renderForecast = (data, metric) => {
   );
 };
 
+/** @param {string} className @param {...(string | Node)} children */
 const span = (className, ...children) => {
   const element = document.createElement("span");
   if (className) element.className = className;
   element.append(...children);
   return element;
 };
+/** @param {string} text */
 const spoken = (text) => span("visually-hidden", text);
+/** @param {string} text */
 const shown = (text) => {
   const element = span("", text);
   element.setAttribute("aria-hidden", "true");
@@ -98,6 +158,7 @@ const shown = (text) => {
 };
 
 // One row per day from today: icon (plus rain/snow chance), average, low-high, wind and UV.
+/** @param {WeatherPayload} data @param {boolean} metric */
 const renderWeek = (data, metric) => {
   const week = $("#week");
   const { daily } = data;
@@ -105,7 +166,7 @@ const renderWeek = (data, metric) => {
   const today = forecastStartIndex(times, data.current.time);
   const start = Math.max(0, today);
   const days = times.slice(start, start + WEEK_DAYS);
-  if (!days.length) {
+  if (!daily || !days.length) {
     const unavailable = document.createElement("li");
     unavailable.className = "week-unavailable";
     unavailable.textContent = "Weekly forecast unavailable.";
@@ -113,11 +174,13 @@ const renderWeek = (data, metric) => {
     return;
   }
 
+  /** @param {number | null} fahrenheit */
   const degrees = (fahrenheit) =>
     formatOr(isNumber(fahrenheit) && metric ? fahrenheitToCelsius(fahrenheit) : fahrenheit, 0, "°");
   week.replaceChildren(
     ...days.map((time, offset) => {
       const index = start + offset;
+      /** @param {DailyField} field @returns {number | null} */
       const value = (field) => (Array.isArray(daily[field]) ? daily[field][index] ?? null : null);
       const code = value("weather_code");
       const condition = conditionForCode(isNumber(code) ? code : undefined);
@@ -160,6 +223,7 @@ const renderWeek = (data, metric) => {
 };
 
 // The hero, details and forecast for one /weather payload (imperial units).
+/** @param {WeatherPayload} data @param {string} placeName @param {boolean} metric */
 export const renderWeather = (data, placeName, metric) => {
   const { current } = data;
   const panel = $("#panel");
@@ -185,6 +249,7 @@ export const renderWeather = (data, placeName, metric) => {
   renderWeek(data, metric);
 };
 
+/** @param {number | null | undefined} degrees */
 const renderWindDirection = (degrees) => {
   const arrow = $("#wind-arrow");
   arrow.hidden = !isNumber(degrees);
@@ -193,15 +258,19 @@ const renderWindDirection = (degrees) => {
   if (isNumber(degrees)) arrow.style.setProperty("--wind-rotate", `${degrees + 180}deg`);
 };
 
+/** @param {WeatherPayload} data @param {boolean} metric */
 const renderDetails = (data, metric) => {
   const { current, daily } = data;
   // Today's row of the daily summaries: the last day starting at or before now.
   const day = daily && Array.isArray(daily.time)
     ? forecastStartIndex(daily.time, current.time)
     : -1;
-  const today = (field) => (day >= 0 && Array.isArray(daily[field]) ? daily[field][day] : null);
+  /** @param {DailyField} field @returns {number | null | undefined} */
+  const today = (field) => (daily && day >= 0 && Array.isArray(daily[field]) ? daily[field][day] : null);
+  /** @param {number | null | undefined} fahrenheit */
   const degrees = (fahrenheit) =>
     isNumber(fahrenheit) ? formatOr(metric ? fahrenheitToCelsius(fahrenheit) : fahrenheit, 0, "°") : "--";
+  /** @template {number | null | undefined} T @param {T} value */
   const clamp = (value) => (isNumber(value) ? Math.max(0, value) : value);
 
   $("#feels-like").textContent = degrees(current.apparent_temperature);
@@ -219,8 +288,9 @@ const renderDetails = (data, metric) => {
   // Shown only when snow is falling now or expected today.
   const snowToday = clamp(today("snowfall_sum"));
   const snowNow = clamp(current.snowfall);
-  $("#snow-row").hidden = !(snowToday > 0 || snowNow > 0);
-  $("#snowfall").textContent = snowToday > 0
+  const snowingToday = isNumber(snowToday) && snowToday > 0;
+  $("#snow-row").hidden = !(snowingToday || (isNumber(snowNow) && snowNow > 0));
+  $("#snowfall").textContent = snowingToday
     ? `${formatOr(snowToday, 1, " cm")} today`
     : `${formatOr(snowNow, 1, " cm")} now`;
 
@@ -234,7 +304,7 @@ const renderDetails = (data, metric) => {
   const distance = isNumber(current.visibility)
     ? metresToDistance(Math.max(0, current.visibility), metric)
     : null;
-  $("#visibility").textContent = formatOr(distance, distance >= 10 ? 0 : 1, metric ? " km" : " mi");
+  $("#visibility").textContent = formatOr(distance, isNumber(distance) && distance >= 10 ? 0 : 1, metric ? " km" : " mi");
   // "3.1 / 4.2": the current reading is the headline, today's peak is muted beside it.
   const uvNow = clamp(current.uv_index);
   const uvMax = clamp(today("uv_index_max"));
@@ -260,12 +330,14 @@ const renderDetails = (data, metric) => {
 
 // The Sunset tile's countdown and daylight bar. Runs with the clock, so it moves
 // on while the page stays open.
+/** @param {WeatherPayload} data @param {number} now Unix seconds. */
 export const renderDaylight = (data, now) => {
   const daily = data.daily;
   const times = daily && Array.isArray(daily.time) ? daily.time : null;
   const day = times ? forecastStartIndex(times, now) : -1;
+  /** @param {DailyField} field @param {number} index @returns {number | null} */
   const at = (field, index) =>
-    day >= 0 && Array.isArray(daily[field]) ? daily[field][index] ?? null : null;
+    daily && day >= 0 && Array.isArray(daily[field]) ? daily[field][index] ?? null : null;
   const { text, progress } = daylightStatus({
     now,
     sunrise: at("sunrise", day),
