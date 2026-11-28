@@ -1,3 +1,4 @@
+// @ts-check
 // Accessible location search: an ARIA 1.2 combobox with a listbox popup.
 //
 // Typing searches after a short pause. A place is picked only by a deliberate
@@ -9,18 +10,49 @@
 // it is already closed). Focus stays in the field; the highlighted option is
 // exposed through aria-activedescendant.
 
+/**
+ * A /search result (app/api_contracts.py, ranked in app/search_ranking.py) or a recent place.
+ * @typedef {object} SearchPlace
+ * @property {string} name
+ * @property {string} [context]
+ * @property {number} latitude
+ * @property {number} longitude
+ * @property {number} [population]
+ * @property {string} [country_code]
+ * @property {number} [distance_km] Only on /search results.
+ */
+/**
+ * @typedef {object} SearchBoxOptions
+ * @property {HTMLInputElement} input
+ * @property {HTMLElement} popup
+ * @property {HTMLElement} message
+ * @property {HTMLElement} list
+ * @property {(query: string, signal: AbortSignal) => Promise<SearchPlace[]>} search
+ * @property {(place: SearchPlace) => void} onSelect
+ * @property {(text: string) => void} announce
+ * @property {() => SearchPlace[]} [recentPlaces]
+ * @property {(kilometres: number | undefined) => string} [describeDistance]
+ * @property {() => string} [cacheContext]
+ */
+
 const DEBOUNCE_MS = 250;
 const MIN_QUERY_LENGTH = 2;
 const CACHE_SIZE = 5;
 
 // Lower-case, accent-free form of one character, so "sao" highlights "São".
+/** @param {string} char */
 const foldChar = (char) => char.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase();
 
 // The part of `name` that matches `query`, ignoring case and accents.
+/**
+ * @param {string} name @param {string} query
+ * @returns {[string, string, string] | null} Before, matched part, after.
+ */
 export const findMatch = (name, query) => {
   const wanted = [...query.trim()].map(foldChar).join("");
   if (!wanted) return null;
   let folded = "";
+  /** @type {number[]} */
   const starts = []; // folded index -> original index
   [...name].forEach((char, index) => {
     for (const part of foldChar(char)) {
@@ -36,6 +68,7 @@ export const findMatch = (name, query) => {
   return [chars.slice(0, start).join(""), chars.slice(start, end).join(""), chars.slice(end).join("")];
 };
 
+/** @param {SearchBoxOptions} options */
 export function createSearchBox({
   input,
   popup,
@@ -48,24 +81,35 @@ export function createSearchBox({
   describeDistance = () => "",
   cacheContext = () => "",
 }) {
+  /** @type {SearchPlace[]} */
   let items = [];        // places currently listed
+  /** @type {string | null} */
   let itemsQuery = null; // the query they answer; null for recent places
   let activeIndex = -1;
-  let debounceTimer = null;
+  /** @type {number | undefined} */
+  let debounceTimer;
+  /** @type {AbortController | null} */
   let controller = null;
   let pickWhenReady = false; // Enter or Search was pressed before results arrived
   let lastPointer = "mouse";
   let pressingSubmit = false; // a pointer is down on the form's Search button
+  /** @type {{ key: string, results: SearchPlace[] }[]} */
   let cache = [];
 
   const isOpen = () => !popup.hidden;
   // The form's own Search button picks the highlighted option, so pressing it
   // must not close the list (which clears the highlight) before submit runs.
+  /** @param {EventTarget | null} element */
   const isOwnSubmit = (element) =>
-    Boolean(input.form) && element?.closest?.('[type="submit"]')?.form === input.form;
+    Boolean(input.form) &&
+    /** @type {HTMLButtonElement | null | undefined} */ (
+      /** @type {Element | null} */ (element)?.closest?.('[type="submit"]')
+    )?.form === input.form;
   const currentQuery = () => input.value.trim();
+  /** @param {string} query */
   const cacheKey = (query) => `${query.toLocaleLowerCase()}|${cacheContext()}`;
 
+  /** @param {number} index */
   const setActive = (index) => {
     activeIndex = index;
     list.querySelectorAll('[role="option"]').forEach((option, position) => {
@@ -98,6 +142,7 @@ export function createSearchBox({
     setActive(-1);
   };
 
+  /** @param {string} text */
   const showMessage = (text, { keepList = false } = {}) => {
     if (!keepList) {
       items = [];
@@ -110,6 +155,7 @@ export function createSearchBox({
     open();
   };
 
+  /** @param {SearchPlace} place @param {number} index @param {string | null} query */
   const optionFor = (place, index, query) => {
     const option = document.createElement("div");
     option.id = `search-option-${index}`;
@@ -144,6 +190,7 @@ export function createSearchBox({
     return option;
   };
 
+  /** @param {SearchPlace[]} places @param {string | null} query @param {string} heading */
   const renderList = (places, query, heading) => {
     items = places;
     itemsQuery = query;
@@ -155,6 +202,7 @@ export function createSearchBox({
     setActive(-1);
   };
 
+  /** @param {number} index */
   const choose = (index) => {
     const place = items[index];
     if (!place) return;
@@ -168,6 +216,7 @@ export function createSearchBox({
     onSelect(place);
   };
 
+  /** @param {SearchPlace[]} results @param {string} query */
   const showResults = (results, query) => {
     if (!results.length) {
       showMessage(`No places match "${query}". Check the spelling, or add a region or country, like "Paris, France".`);
@@ -217,7 +266,7 @@ export function createSearchBox({
         .slice(0, CACHE_SIZE);
       showResults(results, query);
     } catch (error) {
-      if (error.name === "AbortError" || controller !== mine) return;
+      if (/** @type {Error} */ (error).name === "AbortError" || controller !== mine) return;
       controller = null;
       pickWhenReady = false;
       showMessage("Search is unavailable right now. Try again in a moment.");
@@ -271,7 +320,7 @@ export function createSearchBox({
   // Tabbing to another control closes the list. Losing focus to nothing (for
   // example closing a phone keyboard) keeps it open so the results can be read.
   input.addEventListener("blur", (event) => {
-    const to = event.relatedTarget;
+    const to = /** @type {Node | null} */ (event.relatedTarget);
     if (to && !popup.contains(to) && !(pressingSubmit && isOwnSubmit(to))) close();
   });
 
@@ -295,14 +344,17 @@ export function createSearchBox({
   document.addEventListener("pointerdown", (event) => {
     lastPointer = event.pointerType || "mouse";
     pressingSubmit = isOwnSubmit(event.target);
-    if (isOpen() && !popup.contains(event.target) && event.target !== input && !pressingSubmit) close();
+    const target = /** @type {Node | null} */ (event.target);
+    if (isOpen() && !popup.contains(target) && target !== input && !pressingSubmit) close();
   });
 
   // A mouse press keeps focus in the field. Touch is left alone, so a swipe
   // that scrolls the list never turns into a pick (browsers send no click then).
   list.addEventListener("mousedown", (event) => event.preventDefault());
   list.addEventListener("click", (event) => {
-    const option = event.target.closest('[role="option"]');
+    const option = /** @type {HTMLElement | null} */ (
+      /** @type {Element} */ (event.target).closest('[role="option"]')
+    );
     if (option) choose(Number(option.dataset.index));
   });
 
