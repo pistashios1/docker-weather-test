@@ -17,6 +17,7 @@ Read these before working here:
 node --test "tests/js/*.test.mjs"
 cd tests/e2e && npx playwright test
 cd tests/e2e && npx playwright install chromium   # first run or after a Playwright bump
+cd tests/typecheck && npm ci && npx tsc -p .       # JSDoc type check of public/static/js
 .venv/Scripts/python -m app.weather_app           # dev server on :5000, PORT overrides
 ```
 
@@ -32,7 +33,7 @@ cd tests/e2e && npx playwright install chromium   # first run or after a Playwri
 - The backend always requests °F and mph. The browser converts units in `format.js`.
 - Adding a current field: update the `current=` string in `weather_app.py` and `CURRENT_FIELDS` or `OPTIONAL_CURRENT_FIELDS` in `api_contracts.py`.
 - Adding a daily field: add it to `DAILY_FIELDS` only, because the request is built from that tuple.
-- For either kind of field, also update the Python tests, `weatherPayload` in `tests/e2e/helpers.mjs`, the rendering in `render.js`, and the README's `/weather` example.
+- For either kind of field, also update the Python tests, `weatherPayload` in `tests/e2e/helpers.mjs`, the rendering in `render.js`, the `@typedef`s at the top of `render.js`, and the README's `/weather` example.
 - Keep the two import lists in `weather_app.py` (`if __package__` / `else`) identical.
 - Keep `requirements.txt` and `pyproject.toml` versions identical (a test enforces it). `gunicorn` lives only in `requirements.txt`, because Vercel doesn't use it.
 - Caches and the rate limiter are in memory, per process. They aren't shared between workers or Vercel instances.
@@ -43,6 +44,8 @@ cd tests/e2e && npx playwright install chromium   # first run or after a Playwri
   - Set dynamic values from JS with `el.style.setProperty("--var", …)`.
   - Self-host every font and image.
 - Search box: a place is picked only by clicking or tapping an option, pressing Enter, or the Search button. Blur, a tap elsewhere, or a scroll never picks one.
+- The JS is type-checked from JSDoc (`tsc --checkJs`, strict) with tooling in `tests/typecheck/`. No build step, and no config or `.d.ts` under `public/` (it would be served).
+  - The `?v=` dynamic imports in `render.js` and `dashboard.js` resolve to `any` on their own. Keep their `typeof import("./x.js")` casts.
 - After every await in the location flow, check `attempt !== locationAttempt`, so a stale lookup can't overwrite a newer pick.
 - localStorage keys and lifetimes:
   - `last-location`: 30 days.

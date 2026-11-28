@@ -23,3 +23,7 @@ updates:
     directory: /tests/e2e
     target-branch: dev
     schedule: { interval: weekly }
+  - package-ecosystem: npm
+    directory: /tests/typecheck
+    target-branch: dev
+    schedule: { interval: weekly }
