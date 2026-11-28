@@ -466,6 +466,7 @@ tests/
   test_api_contracts.py    What the provider-response validators accept and reject
   js/                      Unit tests for the ES modules (node --test)
   e2e/                     Playwright browser tests, providers mocked
+  typecheck/               TypeScript config that checks the JSDoc types in public/static/js
 docs/                      Screenshot, design handoff spec, design system
 ```
 
@@ -488,6 +489,7 @@ node --test "tests/js/*.test.mjs"     # unit tests for the ES modules, no depend
 cd tests/e2e && npm ci && npx playwright install chromium
 npx playwright test                   # map, location, weather details and print tests; providers are mocked
 CONTRAST=1 npx playwright test contrast   # slow contrast probe over the map (PowerShell: $env:CONTRAST = "1")
+cd tests/typecheck && npm ci && npx tsc -p .   # type-check the JSDoc in public/static/js (strict, no build step)
 ```
 
 The browser tests start the app with `.venv`'s Python when that folder exists,
