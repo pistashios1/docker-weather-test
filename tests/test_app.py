@@ -913,3 +913,26 @@ def test_requirements_and_pyproject_pin_the_same_versions():
 
     # requirements.txt may add server-only packages (gunicorn); shared ones must match exactly.
     assert normalise(pyproject["project"]["dependencies"]) <= normalise(requirements)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/location",
+        "/weather?latitude=30.2672&longitude=-97.7431",
+        "/reverse-location?latitude=30.2672&longitude=-97.7431",
+        "/search?q=austin",
+    ],
+)
+def test_provider_failure_log_omits_the_request_url(path, caplog):
+    url = "https://provider.test/8.8.8.8?latitude=30.2672&name=austin"
+    failed = requests.Response()
+    failed.status_code = 429
+    failed.url = url
+    with patch("app.weather_app.requests.Session.get", return_value=failed):
+        response = _location_client().get(path, environ_base={"REMOTE_ADDR": "8.8.8.8"})
+
+    assert response.status_code == 502
+    assert "status=429" in caplog.text
+    for secret in (url, "8.8.8.8", "30.2672", "austin"):
+        assert secret not in caplog.text

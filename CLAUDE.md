@@ -6,6 +6,7 @@ Read these before working here:
 - [README.md](README.md): features, API reference, env vars, layout, deploy checklist.
 - [docs/design-system.md](docs/design-system.md): tokens, components, contrast numbers.
 - [docs/design-handoff.md](docs/design-handoff.md): layout, states, keyboard and accessibility spec.
+- [CONTRIBUTING.md](CONTRIBUTING.md) and [PRIVACY.md](PRIVACY.md): contributor rules, and what data the app handles.
 
 ## Commands
 
@@ -36,6 +37,7 @@ cd tests/typecheck && npm ci && npx tsc -p .       # JSDoc type check of public/
 - For either kind of field, also update the Python tests, `weatherPayload` in `tests/e2e/helpers.mjs`, the rendering in `render.js`, the `@typedef`s at the top of `render.js`, and the README's `/weather` example.
 - Keep the two import lists in `weather_app.py` (`if __package__` / `else`) identical.
 - Keep `requirements.txt` and `pyproject.toml` versions identical (a test enforces it). `gunicorn` lives only in `requirements.txt`, because Vercel doesn't use it.
+- Search ranking (weights, qualifier matching, dedupe) lives in `app/search_ranking.py`. If you change the weights, update the README's `/search` section too.
 - Caches and the rate limiter are in memory, per process. They aren't shared between workers or Vercel instances.
 
 **Frontend**
@@ -72,3 +74,4 @@ cd tests/typecheck && npm ci && npx tsc -p .       # JSDoc type check of public/
 - The hero stays opaque. Only large text goes in its top-right corner, which drops to 4.0:1 on day tones.
 - Glass needs its fallbacks for `prefers-reduced-transparency` and for browsers without `backdrop-filter`.
 - When the look changes, refresh `docs/dashboard.png`. The README explains how.
+- If a change alters what data is collected, sent to a provider, logged, or kept in localStorage, update PRIVACY.md in the same PR.
