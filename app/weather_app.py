@@ -1,5 +1,6 @@
 import hashlib
 import ipaddress
+import logging
 import mimetypes
 import os
 import time
@@ -197,6 +198,24 @@ class RateLimiter:
             del self._requests[client]
 
 
+# urllib3 warns with the request path and query string before each retry.
+logging.getLogger("urllib3.connectionpool").setLevel(logging.ERROR)
+
+
+def _describe_failure(error: Exception) -> str:
+    """Name a provider failure without the request URL.
+
+    requests puts the full URL in its messages and tracebacks, and that URL can
+    hold the visitor's IP address, coordinates or search text.
+    """
+    if isinstance(error, InvalidUpstreamPayload):
+        return f"{type(error).__name__}: {error}"
+    response = getattr(error, "response", None)
+    if response is not None:
+        return f"{type(error).__name__} status={response.status_code}"
+    return type(error).__name__
+
+
 def _session() -> requests.Session:
     session = requests.Session()
     retry = Retry(
@@ -355,8 +374,12 @@ def create_app(config: AppConfig | None = None) -> Flask:
             response = session.get(url, timeout=config.upstream_timeout)
             response.raise_for_status()
             coordinates = validate_location_response(response.json())
-        except (requests.RequestException, ValueError, TypeError, InvalidUpstreamPayload):
-            app.logger.exception("IP location request failed")
+        except (requests.RequestException, ValueError, TypeError, InvalidUpstreamPayload) as error:
+            app.logger.error(
+                "IP location request failed request_id=%s error=%s",
+                g.request_id,
+                _describe_failure(error),
+            )
             return error_response("location service unavailable", 502)
         location_cache.set(cache_key, coordinates)
         return jsonify({**coordinates, "source": "IP location"})
@@ -404,8 +427,12 @@ def create_app(config: AppConfig | None = None) -> Flask:
                 )
                 response.raise_for_status()
                 results = validate_search_response(response.json())
-            except (requests.RequestException, ValueError, TypeError, InvalidUpstreamPayload):
-                app.logger.exception("Location search request failed")
+            except (requests.RequestException, ValueError, TypeError, InvalidUpstreamPayload) as error:
+                app.logger.error(
+                    "Location search request failed request_id=%s error=%s",
+                    g.request_id,
+                    _describe_failure(error),
+                )
                 return error_response("location search unavailable", 502)
             search_cache.set(cache_key, results)
         ranked = rank_search_results(results, query, qualifiers, latitude, longitude, affinity, MAX_SEARCH_RESULTS)
@@ -436,8 +463,12 @@ def create_app(config: AppConfig | None = None) -> Flask:
             )
             response.raise_for_status()
             location_name = validate_reverse_location_response(response.json())
-        except (requests.RequestException, ValueError, TypeError, InvalidUpstreamPayload):
-            app.logger.exception("Reverse location request failed")
+        except (requests.RequestException, ValueError, TypeError, InvalidUpstreamPayload) as error:
+            app.logger.error(
+                "Reverse location request failed request_id=%s error=%s",
+                g.request_id,
+                _describe_failure(error),
+            )
             return error_response("reverse location unavailable", 502)
         location_cache.set(cache_key, location_name)
         return jsonify(location_name)
@@ -484,8 +515,12 @@ def create_app(config: AppConfig | None = None) -> Flask:
             )
             response.raise_for_status()
             data = validate_weather_response(response.json())
-        except (requests.RequestException, ValueError, TypeError, InvalidUpstreamPayload):
-            app.logger.exception("Open-Meteo request failed")
+        except (requests.RequestException, ValueError, TypeError, InvalidUpstreamPayload) as error:
+            app.logger.error(
+                "Open-Meteo request failed request_id=%s error=%s",
+                g.request_id,
+                _describe_failure(error),
+            )
             return error_response("weather service unavailable", 502)
 
         result = weather_response(data).get_json()
